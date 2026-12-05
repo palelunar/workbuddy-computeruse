@@ -1,0 +1,5 @@
+{
+  "name": "workbuddy-computer-use",
+  "product": "WorkBuddy",
+  "instructions": "Identify the intended Windows window with list_windows. Use its window handle and process ID for observation and actions. Prefer observed control IDs and verify the result. Use the host browser for ordinary web pages."
+}

@@ -1,0 +1,15 @@
+{
+  "name": "local-desktop-tools",
+  "version": "2.0.0",
+  "owner": {
+    "name": "palelunar"
+  },
+  "plugins": [
+    {
+      "name": "workbuddy-computer-use",
+      "source": "./plugins/workbuddy-computer-use",
+      "version": "2.0.0",
+      "description": "WorkBuddy 的 Windows 电脑操控插件。"
+    }
+  ]
+}

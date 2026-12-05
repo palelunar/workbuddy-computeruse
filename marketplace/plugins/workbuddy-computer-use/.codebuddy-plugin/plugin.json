@@ -1,0 +1,11 @@
+{
+  "name": "workbuddy-computer-use",
+  "version": "2.0.0",
+  "description": "Inspect selected Windows windows and operate native controls from WorkBuddy.",
+  "keywords": [
+    "computer-use",
+    "windows",
+    "accessibility"
+  ],
+  "license": "SEE LICENSE IN LICENSE.md"
+}

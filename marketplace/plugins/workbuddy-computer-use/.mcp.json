@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "wcu": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CODEBUDDY_PLUGIN_ROOT}/engine/server.mjs"
+      ],
+      "cwd": "${CODEBUDDY_PLUGIN_ROOT}",
+      "defer_loading": false
+    }
+  }
+}
