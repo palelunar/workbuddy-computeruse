@@ -18,7 +18,12 @@ const activate = { activate: flag };
 const tree = { maxDepth: length(0, 28), maxNodes: length(1, 1800) };
 const image = { maxWidth: length(240, 3600) };
 const point = { ...position, ...element, ...activate };
-const mouse = { ...point, button: options('left', 'right', 'middle'), dispatch: options('auto', 'foreground') };
+const clickPoint = {
+  ...record({ screenshotId: str, x: length(0, 3600), y: length(0, 3600) }, ['screenshotId', 'x', 'y']),
+  description: 'Use the screenshotId and unconverted pixel x/y from the latest window PNG.',
+};
+const mouse = { ...point, imagePoint: clickPoint, button: options('left', 'right', 'middle'),
+  dispatch: options('auto', 'foreground') };
 
 function browserless(name, description, fields = {}, required = []) {
   return { name: 'wcu_' + name, description, inputSchema: record(fields, required) };
@@ -42,7 +47,7 @@ export function definitions({ batching }) {
       { ...tree, query: str }, ['query']),
     windowTool('ocr', 'Recognize text in the selected window and return screen coordinates of its words.',
       { ...image, query: str, language: str, includeScreenshot: flag }),
-    windowTool('screenshot', 'Return a PNG of the selected window and its pixel scale.', image),
+    windowTool('screenshot', 'Return a PNG of the selected window. Use its screenshotId with PNG pixel x/y as imagePoint to click.', image),
     windowTool('wait_for', 'Wait for a matching control to appear in the selected window.',
       { ...tree, query: str, timeoutMs: length(0, 30000) }, ['query']),
     windowTool('element_info', 'Read a previously observed control in the same window.', element, ['elementId']),
@@ -54,8 +59,8 @@ export function definitions({ batching }) {
       { ...activate, text: str, method: options('auto', 'sendinput'), focusMode: options('main', 'preserve') }, ['text']),
     windowTool('keypress', 'Send a keyboard shortcut to the selected foreground window.',
       { ...activate, keys: array(str, 1, 5) }, ['keys']),
-    windowTool('click', 'Click an observed control or a checked physical screen point.', mouse),
-    windowTool('double_click', 'Double-click an observed control or a checked physical screen point.', mouse),
+    windowTool('click', 'Click an observed control, imagePoint from the latest screenshot, or a physical screen point.', mouse),
+    windowTool('double_click', 'Double-click an observed control, imagePoint from the latest screenshot, or a physical screen point.', mouse),
     windowTool('move', 'Move the pointer to a checked point inside the selected window.', point),
     windowTool('scroll', 'Scroll at an observed control, a checked point, or the center of the selected window.',
       { ...point, direction: options('up', 'down', 'left', 'right'), amount: length(1, 25), deltaY: length(-3000, 3000), deltaX: length(-3000, 3000) }),
@@ -112,8 +117,10 @@ export function validate(value, schema, label) {
 
 export function validateTarget(action, args) {
   const coordinate = Object.hasOwn(args, 'x') && Object.hasOwn(args, 'y');
-  if (['click', 'double_click', 'move'].includes(action) && !args.elementId && !coordinate)
-    throw new Error('Supply an element ID, or both x and y');
+  if (args.imagePoint && (args.elementId !== undefined || Object.hasOwn(args, 'x') || Object.hasOwn(args, 'y')))
+    throw new Error('Use imagePoint without elementId or physical x/y');
+  if (['click', 'double_click', 'move'].includes(action) && !args.elementId && !args.imagePoint && !coordinate)
+    throw new Error('Supply a point or an element ID');
   if (Object.hasOwn(args, 'x') !== Object.hasOwn(args, 'y') && action !== 'move_window')
     throw new Error('Supply both x and y');
   if (action === 'move_window' && !['x', 'y', 'width', 'height'].some(key => Object.hasOwn(args, key)))

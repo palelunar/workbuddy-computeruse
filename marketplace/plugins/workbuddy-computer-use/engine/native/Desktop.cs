@@ -21,6 +21,17 @@ namespace DesktopBridge
         private static readonly TreeWalker ControlTree = TreeWalker.ControlViewWalker;
         private static readonly Dictionary<string, Observed> Index = new Dictionary<string, Observed>();
 
+        private static Capture lastCapture;
+
+        private sealed class Capture
+        {
+            public string Id;
+            public IntPtr Window;
+            public uint ProcessId;
+            public Rectangle Bounds;
+            public Size Pixels;
+        }
+
         private sealed class Observed
         {
             public IntPtr Window;
@@ -223,34 +234,38 @@ namespace DesktopBridge
                 value => value != null && ((string)value).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
-        private static Map Screenshot(IntPtr window, Map args)
+        private static Map Screenshot(IntPtr window, Map args, bool remember = true)
         {
+            if (remember) lastCapture = null;
             if (Windows.IsIconic(window)) throw new InvalidOperationException("WINDOW_MINIMIZED");
             Rectangle bounds = Windows.Bounds(window);
+            uint processId = Windows.ProcessId(window);
             if (bounds.Width <= 0 || bounds.Height <= 0 || (long)bounds.Width * bounds.Height > 25000000)
                 throw new InvalidOperationException("UNSUPPORTED_CAPTURE_SIZE");
-            using (Bitmap bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb))
+
+            using (Bitmap bitmap = Windows.CaptureWindow(window))
             {
-                using (Graphics graphics = Graphics.FromImage(bitmap))
-                {
-                    IntPtr device = graphics.GetHdc();
-                    try
-                    {
-                        if (!Windows.PrintWindow(window, device, 2) && !Windows.PrintWindow(window, device, 0))
-                            throw new InvalidOperationException("WINDOW_CAPTURE_UNAVAILABLE");
-                    }
-                    finally { graphics.ReleaseHdc(device); }
-                }
+                if (Windows.Bounds(window) != bounds || Windows.ProcessId(window) != processId)
+                    throw new InvalidOperationException("SCREENSHOT_CHANGED: the window changed while it was being captured");
                 int max = Math.Max(240, Math.Min(3600, Number(args, "maxWidth", 1600)));
                 double scale = Math.Min(1, max / (double)Math.Max(bounds.Width, bounds.Height));
-                int width = Math.Max(1, (int)Math.Round(bounds.Width * scale));
-                int height = Math.Max(1, (int)Math.Round(bounds.Height * scale));
-                using (Bitmap resized = scale < 1 ? new Bitmap(bitmap, width, height) : null)
+                Size size = new Size(Math.Max(1, (int)Math.Round(bounds.Width * scale)),
+                                     Math.Max(1, (int)Math.Round(bounds.Height * scale)));
+                using (Bitmap resized = bitmap.Size == size ? null : new Bitmap(bitmap, size))
                 using (MemoryStream data = new MemoryStream())
                 {
                     (resized ?? bitmap).Save(data, ImageFormat.Png);
-                    return Object("bounds", RectangleData(bounds), "imageScale", scale, "width", width, "height", height,
-                                  "mimeType", "image/png", "base64", Convert.ToBase64String(data.ToArray()));
+                    Map result = Object("bounds", RectangleData(bounds), "imageScale", scale,
+                                        "width", size.Width, "height", size.Height, "mimeType", "image/png",
+                                        "base64", Convert.ToBase64String(data.ToArray()));
+                    if (remember)
+                    {
+                        string id = Guid.NewGuid().ToString("N");
+                        lastCapture = new Capture { Id = id, Window = window, ProcessId = processId,
+                                                    Bounds = bounds, Pixels = size };
+                        result["screenshotId"] = id;
+                    }
+                    return result;
                 }
             }
         }
@@ -293,6 +308,24 @@ namespace DesktopBridge
 
         private static Point PointFor(IntPtr window, Map args)
         {
+            Map image = Field(args, "imagePoint") as Map;
+            if (image != null)
+            {
+                Capture capture = lastCapture;
+                if (capture == null || capture.Id != Text(image, "screenshotId"))
+                    throw new InvalidOperationException("SCREENSHOT_CHANGED: use the latest screenshot");
+                if (capture.Window != window || capture.ProcessId != Windows.ProcessId(window))
+                    throw new InvalidOperationException("SCREENSHOT_TARGET_MISMATCH");
+                if (capture.Bounds != Windows.Bounds(window))
+                    throw new InvalidOperationException("SCREENSHOT_CHANGED: re-observe the moved or resized window");
+
+                int x = Number(image, "x");
+                int y = Number(image, "y");
+                if (x < 0 || y < 0 || x >= capture.Pixels.Width || y >= capture.Pixels.Height)
+                    throw new ArgumentException("IMAGE_POINT_OUT_OF_BOUNDS");
+                return new Point(capture.Bounds.Left + (int)Math.Round(x * (double)capture.Bounds.Width / capture.Pixels.Width),
+                                 capture.Bounds.Top + (int)Math.Round(y * (double)capture.Bounds.Height / capture.Pixels.Height));
+            }
             if (Field(args, "x") != null && Field(args, "y") != null) return new Point(Number(args, "x"), Number(args, "y"));
             Rectangle bounds = ElementBounds(Element(window, args));
             if (bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidOperationException("ELEMENT_NOT_VISIBLE");
@@ -338,7 +371,8 @@ namespace DesktopBridge
         private static Map Observe(string action, IntPtr window, Map args)
         {
             if (action == "screenshot" || action == "ocr")
-                return Object("ok", true, "window", WindowData(window), "screenshot", Screenshot(window, args));
+                return Object("ok", true, "window", WindowData(window), "screenshot",
+                              Screenshot(window, args, action == "screenshot" || Flag(args, "includeScreenshot")));
             List<Map> flat = new List<Map>();
             Stopwatch wait = Stopwatch.StartNew();
             int limit = Math.Max(0, Math.Min(30000, Number(args, "timeoutMs", 5000)));
@@ -374,8 +408,10 @@ namespace DesktopBridge
                     case "activate_window": Windows.Activate(window); break;
                     case "focus": Element(window, args).SetFocus(); break;
                     case "click": case "double_click":
-                        Windows.Click(window, PointFor(window, args), Text(args, "button", "left"), action == "double_click");
-                        break;
+                        Point click = PointFor(window, args);
+                        Windows.Click(window, click, Text(args, "button", "left"), action == "double_click");
+                        Takeover.Check();
+                        return Object("ok", true, "verification", "sent", "x", click.X, "y", click.Y);
                     case "move": Windows.Move(window, PointFor(window, args)); break;
                     case "drag":
                         var path = (System.Collections.IList)Field(args, "path");

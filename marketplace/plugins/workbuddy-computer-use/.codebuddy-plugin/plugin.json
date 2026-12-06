@@ -1,6 +1,6 @@
 {
   "name": "workbuddy-computer-use",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Inspect selected Windows windows and operate native controls from WorkBuddy.",
   "keywords": [
     "computer-use",

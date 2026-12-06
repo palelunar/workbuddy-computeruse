@@ -45,6 +45,8 @@ function Get-WindowTextFromImage($snapshot, $settings) {
     }
     if (!$engine) { throw 'OCR_LANGUAGE_UNAVAILABLE' }
     $image = $snapshot.screenshot
+    $pixelsToScreenX = $image.bounds.width / $image.width
+    $pixelsToScreenY = $image.bounds.height / $image.height
     $stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
     try {
         $writer = New-Object Windows.Storage.Streams.DataWriter($stream)
@@ -67,13 +69,13 @@ function Get-WindowTextFromImage($snapshot, $settings) {
                     $rect = $word.BoundingRect
                     [pscustomobject]@{
                         text = $word.Text
-                        x = [int][Math]::Round($image.bounds.x + ($rect.X + $rect.Width / 2) / $image.imageScale)
-                        y = [int][Math]::Round($image.bounds.y + ($rect.Y + $rect.Height / 2) / $image.imageScale)
+                        x = [int][Math]::Round($image.bounds.x + ($rect.X + $rect.Width / 2) * $pixelsToScreenX)
+                        y = [int][Math]::Round($image.bounds.y + ($rect.Y + $rect.Height / 2) * $pixelsToScreenY)
                         bounds = @{
-                            x = [int][Math]::Round($image.bounds.x + $rect.X / $image.imageScale)
-                            y = [int][Math]::Round($image.bounds.y + $rect.Y / $image.imageScale)
-                            width = [int][Math]::Round($rect.Width / $image.imageScale)
-                            height = [int][Math]::Round($rect.Height / $image.imageScale)
+                            x = [int][Math]::Round($image.bounds.x + $rect.X * $pixelsToScreenX)
+                            y = [int][Math]::Round($image.bounds.y + $rect.Y * $pixelsToScreenY)
+                            width = [int][Math]::Round($rect.Width * $pixelsToScreenX)
+                            height = [int][Math]::Round($rect.Height * $pixelsToScreenY)
                         }
                     }
                 }

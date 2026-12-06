@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { definitions, validate, validateTarget } from './tools.mjs';
 
 const profile = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
-const version = '2.0.0';
+const version = '2.0.1';
 const preferences = process.env.WCU_SETTINGS_JSON ? JSON.parse(process.env.WCU_SETTINGS_JSON) : {};
 const childEnvironment = { ...process.env };
 if (typeof preferences.indicatorText === 'string') {

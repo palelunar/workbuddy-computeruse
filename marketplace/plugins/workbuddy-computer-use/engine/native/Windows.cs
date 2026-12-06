@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -39,10 +40,12 @@ namespace DesktopBridge
         [DllImport("user32.dll")] internal static extern IntPtr GetAncestor(IntPtr window, uint mode);
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr window);
         [DllImport("user32.dll")] internal static extern bool GetCursorPos(out Position position);
+        [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] internal static extern IntPtr WindowFromPoint(Position position);
         [DllImport("user32.dll")] internal static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
         [DllImport("user32.dll")] internal static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-        [DllImport("user32.dll")] internal static extern bool PrintWindow(IntPtr window, IntPtr device, uint flags);
+        [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr device, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
         [DllImport("user32.dll")] internal static extern IntPtr SetThreadDpiAwarenessContext(IntPtr awareness);
         [DllImport("user32.dll")] private static extern int GetDoubleClickTime();
 
@@ -106,6 +109,46 @@ namespace DesktopBridge
             return bounds.ToRectangle();
         }
 
+        internal static Bitmap CaptureWindow(IntPtr window)
+        {
+            // The window draws at its own DPI. The caller maps this bitmap back
+            // to physical screen bounds after the capture thread is restored.
+            IntPtr context = GetWindowDpiAwarenessContext(window);
+            IntPtr previous = context == IntPtr.Zero ? IntPtr.Zero : SetThreadDpiAwarenessContext(context);
+            try
+            {
+                Rectangle drawing = Bounds(window);
+                if (drawing.Width <= 0 || drawing.Height <= 0 ||
+                    (long)drawing.Width * drawing.Height > 25000000)
+                    throw new InvalidOperationException("UNSUPPORTED_CAPTURE_SIZE");
+
+                Bitmap pixels = new Bitmap(drawing.Width, drawing.Height, PixelFormat.Format32bppRgb);
+                try
+                {
+                    using (Graphics graphics = Graphics.FromImage(pixels))
+                    {
+                        IntPtr device = graphics.GetHdc();
+                        try
+                        {
+                            if (!PrintWindow(window, device, 2) && !PrintWindow(window, device, 0))
+                                throw new InvalidOperationException("WINDOW_CAPTURE_UNAVAILABLE");
+                        }
+                        finally { graphics.ReleaseHdc(device); }
+                    }
+                    return pixels;
+                }
+                catch
+                {
+                    pixels.Dispose();
+                    throw;
+                }
+            }
+            finally
+            {
+                if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous);
+            }
+        }
+
         internal static void Activate(IntPtr window)
         {
             if (IsIconic(window)) ShowWindowAsync(window, 9);
@@ -143,16 +186,12 @@ namespace DesktopBridge
             return new InputEvent { Data = new EventData { Mouse = new Mouse { Flags = flags, Data = data } } };
         }
 
-        private static InputEvent MoveEvent(Point point)
+        private static void ConfirmPointer(IntPtr window, Point expected)
         {
-            Rectangle desktop = SystemInformation.VirtualScreen;
-            if (desktop.Width < 2 || desktop.Height < 2 || !desktop.Contains(point))
-                throw new InvalidOperationException("POINT_OUTSIDE_DESKTOP");
-            return new InputEvent { Data = new EventData { Mouse = new Mouse {
-                X = (int)Math.Round((point.X - desktop.Left) * 65535.0 / (desktop.Width - 1)),
-                Y = (int)Math.Round((point.Y - desktop.Top) * 65535.0 / (desktop.Height - 1)),
-                Flags = 0xc001
-            } } };
+            Position position;
+            if (!GetCursorPos(out position) || position.X != expected.X || position.Y != expected.Y)
+                throw new InvalidOperationException("CURSOR_MOVED: no mouse input was sent at the unexpected point");
+            ConfirmPoint(window, expected);
         }
 
         internal static void UnicodeText(IntPtr window, string text)
@@ -210,7 +249,9 @@ namespace DesktopBridge
         {
             Takeover.Check();
             ConfirmPoint(window, point);
-            Inject(new [] { MoveEvent(point) });
+            if (!SetCursorPos(point.X, point.Y))
+                throw new InvalidOperationException("CURSOR_MOVE_FAILED");
+            ConfirmPointer(window, point);
         }
 
         internal static void Click(IntPtr window, Point point, string button, bool twice)
@@ -220,13 +261,13 @@ namespace DesktopBridge
             Move(window, point);
             try
             {
-                ConfirmPoint(window, point);
+                ConfirmPointer(window, point);
                 Takeover.Check();
                 Inject(new [] { MouseEvent(down, 0), MouseEvent(up, 0) });
                 if (twice)
                 {
                     Thread.Sleep(Math.Min(75, GetDoubleClickTime() / 2));
-                    ConfirmPoint(window, point);
+                    ConfirmPointer(window, point);
                     Takeover.Check();
                     Inject(new [] { MouseEvent(down, 0), MouseEvent(up, 0) });
                 }
@@ -241,7 +282,7 @@ namespace DesktopBridge
         internal static void Wheel(IntPtr window, Point point, int delta, bool sideways)
         {
             Move(window, point);
-            ConfirmPoint(window, point);
+            ConfirmPointer(window, point);
             Takeover.Check();
             Inject(new [] { MouseEvent(sideways ? 0x1000u : 0x800u, unchecked((uint)delta)) });
         }
